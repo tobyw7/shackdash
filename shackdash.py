@@ -675,22 +675,21 @@ class ShackDashWidget:
         return menu
 
     def js(self, script):
-        self.webview.run_javascript(script, None, None, None)
+        self.webview.evaluate_javascript(script, -1, None, None, None, None, None)
     def js_get_height(self, callback):
         def on_result(webview, result, user_data):
             try:
-                js_result = webview.run_javascript_finish(result)
-                value = js_result.get_js_value()
-                # scrollHeight * scale = GTK window px
-                actual_height = int(value.to_double() * self.scale)
+                js_result = webview.evaluate_javascript_finish(result)
+                # evaluate_javascript_finish returns a JSC.Value directly
+                actual_height = int(js_result.to_double() * self.scale)
                 GLib.idle_add(lambda: callback(actual_height))
             except Exception as e:
                 print(f"Height query failed: {e}")
                 GLib.idle_add(lambda: callback(None))
         # scrollHeight in CSS px * scale = GTK window px
-        self.webview.run_javascript(
+        self.webview.evaluate_javascript(
             "document.querySelector('.widget').scrollHeight;",
-            None, on_result, None
+            -1, None, None, None, on_result, None
         )
     def on_window_configure(self, widget, event):
         # Detect monitor change and re-apply resize cap
