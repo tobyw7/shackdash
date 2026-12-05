@@ -24,6 +24,39 @@ ICON        = os.path.join(APP_DIR, 'shackdash_icon.png')
 UNINSTALL   = os.path.join(APP_DIR, 'uninstall.sh')
 WIDTH       = 360
 APP_VERSION = '0.1.5'
+
+# Mirrors the cqPrefixes map in shackdash_widget.html — keep in sync
+_CQ_ZONE_PREFIXES = {
+    '1':  ['VE8','VY1','VY0'],
+    '2':  ['VE1','VE2','VE3','VE4','VE5','VE6','VE7','VY2'],
+    '3':  ['KL','AL','ZL8'],
+    '4':  ['VE','VB','VC'],
+    '5':  ['W','K','N','AA','AB','AC','AD','AE','AF','AG','AH','AI','AJ','AK','AL','AM','AN','AO'],
+    '6':  ['XE','XF'],
+    '7':  ['YN','TI','HR','YS','TG'],
+    '8':  ['W1','W2','W3','W4','KP4','KP2','VP9','V2','J3'],
+    '9':  ['PY','PP','PQ','PR','PS','PT','PU','PV','PX','ZY','ZZ'],
+    '10': ['CE','XQ','XR','CB','CA'],
+    '11': ['LU','L2','L3','L4','L5','L6','L7','L8','L9','PY1'],
+    '14': ['G','M','2E','2I','2M','2W','EI','GD','GI','GJ','GM','GU','GW',
+           'PA','DL','F','ON','SP','OK','OZ','SM','LA','OH','ES','YL','LY',
+           'HA','S5','9A','YU','LZ','SV','TA','UA','OE','HB','I','IS','IT',
+           'EA','CT','TF','LX','DF','DC','DH','DK','DA','DB','DD'],
+    '16': ['UA','RA','RK','RM','R0','R1','R2','R3','R4','R5','R6','R7','R8','R9'],
+    '17': ['UA9','RA9','UA0','RA0'],
+    '18': ['UA9','RA9'],
+    '19': ['UA0','RA0'],
+    '20': ['UR','US','UT','UX','UY','UZ','EM','EN','EO','ER','EU','EW','EK'],
+    '21': ['4X','4Z','YI','OD','A4','A6','A7','A9','HZ'],
+    '24': ['BY','BT','BV','BA','BD','BI','BJ','BL'],
+    '25': ['JA','JD','JE','JF','JG','JH','JI','JJ','JK','JL','JM','JN','JO','JP','JQ','JR','JS','HL','DS','DT'],
+    '26': ['VU','AT','AU','AV','AW','4S','S2','XW','XZ','HS','E2','XU'],
+    '28': ['DU','4D','YB','YC','YD','YE','YF','YG','YH','V8','9M'],
+    '29': ['VK','ZL','FK','FO','KH0'],
+    '33': ['EA8','CN','D4','TU','9G','5N','TZ','XT','TL','TR','TJ','CR','D2','ZS'],
+    '35': ['ZS','ZR','ZT','ZU','A2','V5','ZE','9J','C9','7Q','VQ9'],
+    '38': ['5Z','5H','5X','ET','9I','C9'],
+}
 ABOUT_LINK_URL = 'https://go.frantik.it/m8twy'  # placeholder - update with your YOURLS short link
 
 def _migrate_legacy_dir():
@@ -326,6 +359,7 @@ class ShackDashWidget:
         self.always_on_top   = True  # on by default
         self._page_ready     = True  # Always ready - js() guards internally
         self._spots_done      = False
+        self._known_spots    = None  # None = baseline not yet set
         self.scale           = get_scale()
         # Load saved theme
         try:
@@ -507,11 +541,63 @@ class ShackDashWidget:
             try:
                 with _ur.urlopen('http://127.0.0.1:7373/spots', timeout=8) as r:
                     spots = _js.loads(r.read())
+                spot_keys = {(s.get('callsign', ''), s.get('reference', '')) for s in spots}
+                if self._known_spots is None:
+                    self._known_spots = spot_keys  # first fetch = baseline, no notification
+                else:
+                    new_keys = spot_keys - self._known_spots
+                    if new_keys:
+                        new_spots = [s for s in spots
+                                     if (s.get('callsign', ''), s.get('reference', '')) in new_keys]
+                        self._notify_new_spots(new_spots)
+                    self._known_spots = spot_keys
                 GLib.idle_add(lambda: self.js(f"renderSpots({_js.dumps(spots)});") or False)
             except Exception as e:
                 print(f"Spots fetch error: {e}")
         threading.Thread(target=_run, daemon=True).start()
         return False
+
+    def _notify_new_spots(self, new_spots):
+        try:
+            cq_zone = str(load_shack().get('cq_zone', '') or '')
+            prefixes = _CQ_ZONE_PREFIXES.get(cq_zone)
+            if prefixes:
+                new_spots = [s for s in new_spots if any(
+                    (s.get('reference', '') or '').upper().startswith(p + '/') or
+                    (s.get('callsign', '') or '').upper().startswith(p)
+                    for p in prefixes
+                )]
+        except Exception:
+            pass
+        if not new_spots:
+            return
+        for spot_type in ('SOTA', 'POTA'):
+            typed = [s for s in new_spots if s.get('type') == spot_type]
+            if not typed:
+                continue
+            if len(typed) == 1:
+                s = typed[0]
+                body = f"{s['callsign']} on {s['reference']}"
+                if s.get('freq'):
+                    body += f" · {s['freq']} MHz"
+                if s.get('mode'):
+                    body += f" {s['mode']}"
+            else:
+                body = ', '.join(f"{s['callsign']} on {s['reference']}" for s in typed[:5])
+                if len(typed) > 5:
+                    body += f' +{len(typed) - 5} more'
+            try:
+                subprocess.Popen([
+                    'notify-send',
+                    f"New {spot_type} Spot{'s' if len(typed) > 1 else ''}",
+                    body,
+                    f'--icon={ICON}',
+                    '--urgency=normal',
+                    '--app-name=ShackDash',
+                    '--expire-time=10000',
+                ])
+            except Exception as e:
+                print(f"Notification failed: {e}")
 
     def _start_spots_polling(self):
         # Keep trying until _page_ready is True
