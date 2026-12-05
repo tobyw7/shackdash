@@ -139,7 +139,7 @@
     position: fixed; background: #1e2d3d; color: #e0e6f0;
     font-size: 9px; padding: 3px 7px; border-radius: 4px;
     white-space: nowrap; pointer-events: none;
-    z-index: 99999; display: none;
+    z-index: 99999; opacity: 0; left: -9999px; top: -9999px;
   }
 
   /* Scrollbar styling to match dark theme */
@@ -521,17 +521,19 @@ document.addEventListener('mouseover', e => {
   const el = e.target.closest('[data-tip]');
   if (el && _tt) {
     _tt.textContent = el.dataset.tip;
-    _tt.style.display = 'block';
+    _tt.style.left = (e.clientX + 12) + 'px';
+    _tt.style.top  = (e.clientY - 24) + 'px';
+    _tt.style.opacity = '1';
   }
 });
 document.addEventListener('mousemove', e => {
-  if (_tt && _tt.style.display === 'block') {
+  if (_tt && _tt.style.opacity === '1') {
     _tt.style.left = (e.clientX + 12) + 'px';
     _tt.style.top  = (e.clientY - 24) + 'px';
   }
 });
 document.addEventListener('mouseout', e => {
-  if (_tt) _tt.style.display = 'none';
+  if (_tt) _tt.style.opacity = '0';
 });
 function showContent() {
   const splash = document.getElementById('splash');
@@ -677,8 +679,8 @@ function renderSolar(d) {
     return `<div class="band-row">
       <span class="band-name">${bandLabels[b]}</span>
       <span style="display:flex;gap:3px;">
-        <span class="band-pill ${condClass(day)}"   title="Day">${condLabel(day)}</span>
-        <span class="band-pill ${condClass(night)}" title="Night">${condLabel(night)}</span>
+        <span class="band-pill ${condClass(day)}"   data-tip="Day">${condLabel(day)}</span>
+        <span class="band-pill ${condClass(night)}" data-tip="Night">${condLabel(night)}</span>
       </span>
     </div>`;
   }).join('');
