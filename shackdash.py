@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 import json
 
 PORT        = 7373
@@ -24,6 +25,9 @@ ICON        = os.path.join(APP_DIR, 'shackdash_icon.png')
 UNINSTALL   = os.path.join(APP_DIR, 'uninstall.sh')
 WIDTH       = 360
 APP_VERSION = '0.1.5'
+
+# A spot not seen for this long notifies again if it reappears
+SPOT_MEMORY_SECS = 2 * 60 * 60
 ABOUT_LINK_URL = 'https://go.frantik.it/m8twy'  # placeholder - update with your YOURLS short link
 
 def _migrate_legacy_dir():
@@ -326,6 +330,7 @@ class ShackDashWidget:
         self.always_on_top   = True  # on by default
         self._page_ready     = True  # Always ready - js() guards internally
         self._spots_done      = False
+        self._seen_spots     = None  # {(callsign, ref): last_seen}; None = baseline not yet set
         self.scale           = get_scale()
         # Load saved theme
         try:
@@ -507,11 +512,57 @@ class ShackDashWidget:
             try:
                 with _ur.urlopen('http://127.0.0.1:7373/spots', timeout=8) as r:
                     spots = _js.loads(r.read())
+                now = time.monotonic()
+                spot_keys = {(s.get('callsign', ''), s.get('reference', '')) for s in spots}
+                if self._seen_spots is None:
+                    new_keys = set()  # first fetch = baseline, no notification
+                    self._seen_spots = {}
+                else:
+                    self._seen_spots = {k: t for k, t in self._seen_spots.items()
+                                        if now - t < SPOT_MEMORY_SECS}
+                    new_keys = spot_keys - self._seen_spots.keys()
+                for k in spot_keys:
+                    self._seen_spots[k] = now
+                if new_keys:
+                    self._notify_new_spots([s for s in spots
+                        if (s.get('callsign', ''), s.get('reference', '')) in new_keys])
                 GLib.idle_add(lambda: self.js(f"renderSpots({_js.dumps(spots)});") or False)
             except Exception as e:
                 print(f"Spots fetch error: {e}")
         threading.Thread(target=_run, daemon=True).start()
         return False
+
+    def _notify_new_spots(self, new_spots):
+        # Spots arrive already filtered to the operator's CQ zone by the server
+        if not new_spots:
+            return
+        for spot_type in ('SOTA', 'POTA'):
+            typed = [s for s in new_spots if s.get('type') == spot_type]
+            if not typed:
+                continue
+            if len(typed) == 1:
+                s = typed[0]
+                body = f"{s['callsign']} on {s['reference']}"
+                if s.get('freq'):
+                    body += f" · {s['freq']} MHz"
+                if s.get('mode'):
+                    body += f" {s['mode']}"
+            else:
+                body = ', '.join(f"{s['callsign']} on {s['reference']}" for s in typed[:5])
+                if len(typed) > 5:
+                    body += f' +{len(typed) - 5} more'
+            try:
+                subprocess.Popen([
+                    'notify-send',
+                    f"New {spot_type} Spot{'s' if len(typed) > 1 else ''}",
+                    body,
+                    f'--icon={ICON}',
+                    '--urgency=normal',
+                    '--app-name=ShackDash',
+                    '--expire-time=10000',
+                ])
+            except Exception as e:
+                print(f"Notification failed: {e}")
 
     def _start_spots_polling(self):
         # Keep trying until _page_ready is True
