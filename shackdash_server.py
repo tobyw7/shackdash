@@ -15,6 +15,14 @@ DIRECTORY = os.path.expanduser("~/.local/share/shackdash")
 SOTA_URL = "https://api2.sota.org.uk/api/spots/10/all"
 POTA_URL = "https://api.pota.app/spot/activator"
 
+
+def _khz_to_mhz(value):
+    """POTA reports frequency in kHz; SOTA (and the widget) use MHz."""
+    try:
+        return f"{float(value) / 1000:.3f}"
+    except (TypeError, ValueError):
+        return ''
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=DIRECTORY, **kwargs)
@@ -57,7 +65,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     'type':      'POTA',
                     'callsign':  s.get('activator', ''),
                     'reference': s.get('reference', ''),
-                    'freq':      str(s.get('frequency', '')),
+                    'freq':      _khz_to_mhz(s.get('frequency', '')),
                     'mode':      s.get('mode', ''),
                     'comment':   s.get('comments', ''),
                     'time':      s.get('spotTime', ''),
