@@ -12,6 +12,12 @@ import json
 PORT = 7373
 DIRECTORY = os.path.expanduser("~/.local/share/shackdash")
 
+# SOTA fetching is paused (issue #24): this api2 endpoint is deprecated and
+# SOTA's API terms (https://api-db2.sota.org.uk/docs) require registration in
+# the Reflector "API-consumers" group and prior approval for AI-assisted
+# software before connecting to the new API. Leave this False until approved.
+# If you re-enable it, also remove the "SOTA paused" note in shackdash_widget.html.
+SOTA_ENABLED = False
 SOTA_URL = "https://api2.sota.org.uk/api/spots/10/all"
 POTA_URL = "https://api.pota.app/spot/activator"
 
@@ -97,25 +103,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         prefixes = _zone_prefixes()
         spots = []
         # Fetch SOTA spots
-        try:
-            req = urllib.request.Request(
-                SOTA_URL, headers={'User-Agent': 'ShackDash/1.0'})
-            with urllib.request.urlopen(req, timeout=8) as r:
-                sota = json.loads(r.read())
-            sota_spots = []
-            for s in sota:
-                sota_spots.append({
-                    'type':      'SOTA',
-                    'callsign':  s.get('activatorCallsign', ''),
-                    'reference': (s.get('associationCode', '') + '/' + s.get('summitCode', '')) if s.get('associationCode') else s.get('summitCode', ''),
-                    'freq':      str(s.get('frequency', '')),
-                    'mode':      s.get('mode', ''),
-                    'comment':   s.get('comments', ''),
-                    'time':      s.get('timeStamp', ''),
-                })
-            spots += _filter_and_trim(sota_spots, prefixes)
-        except Exception as e:
-            print(f"SOTA fetch error: {e}")
+        if SOTA_ENABLED:
+            try:
+                req = urllib.request.Request(
+                    SOTA_URL, headers={'User-Agent': 'ShackDash/1.0'})
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    sota = json.loads(r.read())
+                sota_spots = []
+                for s in sota:
+                    sota_spots.append({
+                        'type':      'SOTA',
+                        'callsign':  s.get('activatorCallsign', ''),
+                        'reference': (s.get('associationCode', '') + '/' + s.get('summitCode', '')) if s.get('associationCode') else s.get('summitCode', ''),
+                        'freq':      str(s.get('frequency', '')),
+                        'mode':      s.get('mode', ''),
+                        'comment':   s.get('comments', ''),
+                        'time':      s.get('timeStamp', ''),
+                    })
+                spots += _filter_and_trim(sota_spots, prefixes)
+            except Exception as e:
+                print(f"SOTA fetch error: {e}")
 
         # Fetch POTA spots
         try:

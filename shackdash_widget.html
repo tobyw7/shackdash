@@ -107,6 +107,7 @@
   .spot-freq   { color:var(--text-meta); font-size:9px; flex:1; text-align:right; white-space:nowrap; }
   .spot-mode   { color:var(--text-dim); font-size:9px; flex:0 0 28px; text-align:right; }
   .spots-empty { color:var(--text-dim); font-size:10px; text-align:center; padding:8px 0; }
+  .spots-note  { color:var(--text-dim); font-size:8px; text-align:center; padding:2px 0 0; font-style:italic; }
   .setup-prompt {
     display: flex; flex-direction: column; align-items: center;
     gap: 8px; padding: 20px 16px; text-align: center;
@@ -418,6 +419,8 @@
         <span class="spot-mode" style="color:var(--text-label);font-size:8px;">MODE</span>
       </div>
       <div id="spots-list"><div class="spots-empty">Loading spots…</div></div>
+      <!-- Remove when SOTA_ENABLED is turned back on in shackdash_server.py (issue #24) -->
+      <div class="spots-note">SOTA spots paused pending API update</div>
     </div>
   </div>
 
