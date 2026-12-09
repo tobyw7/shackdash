@@ -23,6 +23,66 @@ def _khz_to_mhz(value):
     except (TypeError, ValueError):
         return ''
 
+MAX_SPOTS_PER_TYPE = 12
+
+# CQ zone -> callsign prefixes. Spots are filtered to the operator's zone
+# here (before trimming) so regional spots aren't crowded out by busy
+# zones; the widget and notifications both consume the filtered list.
+CQ_ZONE_PREFIXES = {
+    '1':  ['VE8','VY1','VY0'],
+    '2':  ['VE1','VE2','VE3','VE4','VE5','VE6','VE7','VY2'],
+    '3':  ['KL','AL','VE8','ZL8'],
+    '4':  ['VE','VB','VC'],
+    '5':  ['W','K','N','AA','AB','AC','AD','AE','AF','AG','AH','AI','AJ','AK','AL','AM','AN','AO'],
+    '6':  ['XE','XF'],
+    '7':  ['XE','YN','TI','HR','YS','TG'],
+    '8':  ['W1','W2','W3','W4','KP4','KP2','VP9','V2','J3'],
+    '9':  ['PY','PP','PQ','PR','PS','PT','PU','PV','PX','ZY','ZZ'],
+    '10': ['CE','XQ','XR','CB','CA'],
+    '11': ['LU','L2','L3','L4','L5','L6','L7','L8','L9','PY1'],
+    '14': ['G','M','2E','2I','2M','2W','EI','GD','GI','GJ','GM','GU','GW',
+           'PA','DL','F','ON','SP','OK','OZ','SM','LA','OH','ES','YL','LY',
+           'HA','S5','9A','YU','LZ','SV','TA','UA','OE','HB','I','IS','IT',
+           'EA','CT','TF','LX','DF','DC','DH','DK','DA','DB','DD'],
+    '16': ['UA','RA','RK','RM','R0','R1','R2','R3','R4','R5','R6','R7','R8','R9'],
+    '17': ['UA9','RA9','UA0','RA0'],
+    '18': ['UA9','RA9'],
+    '19': ['UA0','RA0'],
+    '20': ['UR','US','UT','UX','UY','UZ','EM','EN','EO','ER','EU','EW','EK'],
+    '21': ['4X','4Z','YI','OD','A4','A6','A7','A9','HZ'],
+    '24': ['BY','BT','BV','BA','BD','BI','BJ','BL'],
+    '25': ['JA','JD','JE','JF','JG','JH','JI','JJ','JK','JL','JM','JN','JO','JP','JQ','JR','JS','HL','DS','DT'],
+    '26': ['VU','AT','AU','AV','AW','4S','S2','XW','XZ','HS','E2','XU'],
+    '28': ['DU','4D','YB','YC','YD','YE','YF','YG','YH','V8','9M'],
+    '29': ['VK','ZL','FK','FO','KH0'],
+    '33': ['EA8','CN','D4','TU','9G','5N','TZ','XT','TL','TR','TJ','CR','D2','ZS'],
+    '35': ['ZS','ZR','ZT','ZU','A2','V5','ZE','9J','C9','7Q','VQ9'],
+    '38': ['5Z','5H','5X','ET','9I','C9'],
+}
+
+
+def _zone_prefixes():
+    """Prefixes for the operator's CQ zone from shack.json, or None (no filter)."""
+    try:
+        with open(os.path.join(DIRECTORY, 'shack.json')) as f:
+            zone = str(json.load(f).get('cq_zone', '') or '')
+    except (OSError, ValueError):
+        return None
+    return CQ_ZONE_PREFIXES.get(zone)
+
+
+def _in_zone(spot, prefixes):
+    ref = (spot.get('reference') or '').upper()
+    call = (spot.get('callsign') or '').upper()
+    return any(ref.startswith(p + '/') or call.startswith(p) for p in prefixes)
+
+
+def _filter_and_trim(spots, prefixes):
+    if prefixes:
+        spots = [s for s in spots if _in_zone(s, prefixes)]
+    return spots[:MAX_SPOTS_PER_TYPE]
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=DIRECTORY, **kwargs)
@@ -34,6 +94,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             super().do_GET()
 
     def _serve_spots(self):
+        prefixes = _zone_prefixes()
         spots = []
         # Fetch SOTA spots
         try:
@@ -41,8 +102,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 SOTA_URL, headers={'User-Agent': 'ShackDash/1.0'})
             with urllib.request.urlopen(req, timeout=8) as r:
                 sota = json.loads(r.read())
-            for s in sota[:10]:
-                spots.append({
+            sota_spots = []
+            for s in sota:
+                sota_spots.append({
                     'type':      'SOTA',
                     'callsign':  s.get('activatorCallsign', ''),
                     'reference': (s.get('associationCode', '') + '/' + s.get('summitCode', '')) if s.get('associationCode') else s.get('summitCode', ''),
@@ -51,6 +113,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     'comment':   s.get('comments', ''),
                     'time':      s.get('timeStamp', ''),
                 })
+            spots += _filter_and_trim(sota_spots, prefixes)
         except Exception as e:
             print(f"SOTA fetch error: {e}")
 
@@ -60,8 +123,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 POTA_URL, headers={'User-Agent': 'ShackDash/1.0'})
             with urllib.request.urlopen(req, timeout=8) as r:
                 pota = json.loads(r.read())
-            for s in (pota[:10] if isinstance(pota, list) else []):
-                spots.append({
+            pota_spots = []
+            for s in (pota if isinstance(pota, list) else []):
+                pota_spots.append({
                     'type':      'POTA',
                     'callsign':  s.get('activator', ''),
                     'reference': s.get('reference', ''),
@@ -70,6 +134,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     'comment':   s.get('comments', ''),
                     'time':      s.get('spotTime', ''),
                 })
+            spots += _filter_and_trim(pota_spots, prefixes)
         except Exception as e:
             print(f"POTA fetch error: {e}")
 
