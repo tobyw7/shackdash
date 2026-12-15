@@ -30,6 +30,28 @@ APP_VERSION = '0.1.5'
 SPOT_MEMORY_SECS = 2 * 60 * 60
 ABOUT_LINK_URL = 'https://go.frantik.it/m8twy'  # placeholder - update with your YOURLS short link
 
+# Played by ShackDash itself: not every notification server (e.g. LXQt's)
+# supports the notification sound hint. One chime per spots check.
+NOTIFY_SOUND_NAME = 'message-new-instant'
+NOTIFY_SOUND_FILE = '/usr/share/sounds/freedesktop/stereo/message-new-instant.oga'
+
+def _play_notify_sound():
+    if shutil.which('canberra-gtk-play'):
+        cmd = ['canberra-gtk-play', '-i', NOTIFY_SOUND_NAME, '-d', 'ShackDash']
+    elif os.path.exists(NOTIFY_SOUND_FILE):
+        player = next((p for p in ('pw-play', 'paplay') if shutil.which(p)), None)
+        if not player:
+            print("Notification sound: no player found (canberra-gtk-play, pw-play, paplay)")
+            return
+        cmd = [player, NOTIFY_SOUND_FILE]
+    else:
+        print("Notification sound: no player or sound file found")
+        return
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:
+        print(f"Notification sound failed: {e}")
+
 def _migrate_legacy_dir():
     """One-time move of the old ~/shack layout for users who pulled new code without reinstalling."""
     legacy = os.path.expanduser('~/shack')
@@ -337,8 +359,10 @@ class ShackDashWidget:
             with open(SHACK_JSON) as f:
                 d = json.load(f)
             self.theme = d.get('widget_theme', 'dark')
+            self.notify_sound = bool(d.get('notify_sound', False))
         except Exception:
             self.theme = 'dark'
+            self.notify_sound = False
         print(f"Widget scale: {self.scale}")
 
         # Set app icon before window creation so taskbar picks it up
@@ -563,6 +587,8 @@ class ShackDashWidget:
                 ])
             except Exception as e:
                 print(f"Notification failed: {e}")
+        if self.notify_sound:
+            _play_notify_sound()
 
     def _start_spots_polling(self):
         # Keep trying until _page_ready is True
@@ -701,6 +727,11 @@ class ShackDashWidget:
         self.theme_item = Gtk.MenuItem(label='Switch to Light Mode')
         self.theme_item.connect('activate', self.on_toggle_theme)
         menu.append(self.theme_item)
+
+        self.sound_item = Gtk.MenuItem(
+            label=('✓ ' if self.notify_sound else '  ') + 'Spot Notification Sound')
+        self.sound_item.connect('activate', self.on_toggle_notify_sound)
+        menu.append(self.sound_item)
 
         menu.append(Gtk.SeparatorMenuItem())
 
@@ -1164,6 +1195,19 @@ class ShackDashWidget:
         except Exception:
             pass
         self.resize_to_content(delay=200)
+
+    def on_toggle_notify_sound(self, _):
+        self.notify_sound = not self.notify_sound
+        self.sound_item.set_label(
+            ('✓ ' if self.notify_sound else '  ') + 'Spot Notification Sound')
+        try:
+            with open(SHACK_JSON) as f:
+                data = json.load(f)
+            data['notify_sound'] = self.notify_sound
+            with open(SHACK_JSON, 'w') as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+        except Exception:
+            pass
 
     def on_toggle_always_on_top(self, _):
         import os
