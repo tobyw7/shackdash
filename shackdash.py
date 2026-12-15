@@ -30,23 +30,22 @@ APP_VERSION = '0.1.5'
 SPOT_MEMORY_SECS = 2 * 60 * 60
 ABOUT_LINK_URL = 'https://go.frantik.it/m8twy'  # placeholder - update with your YOURLS short link
 
-# Played by ShackDash itself: not every notification server (e.g. LXQt's)
-# supports the notification sound hint. One chime per spots check.
-NOTIFY_SOUND_NAME = 'message-new-instant'
-NOTIFY_SOUND_FILE = '/usr/share/sounds/freedesktop/stereo/message-new-instant.oga'
+# Spot notification sound: a CW-style "dit dit" (700 Hz, 20 WPM) bundled with
+# ShackDash, so it doesn't depend on the desktop's sound theme or on the
+# notification server supporting sound (LXQt's doesn't). Played once per
+# spots check, with the first player found.
+NOTIFY_SOUND = os.path.join(APP_DIR, 'shackdash_notify.wav')
+SOUND_PLAYERS = ('pw-play', 'paplay', 'aplay')  # PipeWire, PulseAudio, ALSA
+
+def _sound_player():
+    return next((p for p in SOUND_PLAYERS if shutil.which(p)), None)
 
 def _play_notify_sound():
-    if shutil.which('canberra-gtk-play'):
-        cmd = ['canberra-gtk-play', '-i', NOTIFY_SOUND_NAME, '-d', 'ShackDash']
-    elif os.path.exists(NOTIFY_SOUND_FILE):
-        player = next((p for p in ('pw-play', 'paplay') if shutil.which(p)), None)
-        if not player:
-            print("Notification sound: no player found (canberra-gtk-play, pw-play, paplay)")
-            return
-        cmd = [player, NOTIFY_SOUND_FILE]
-    else:
-        print("Notification sound: no player or sound file found")
+    player = _sound_player()
+    if not player or not os.path.exists(NOTIFY_SOUND):
+        print(f"Notification sound unavailable (player: {player}, file: {NOTIFY_SOUND})")
         return
+    cmd = [player, '-q', NOTIFY_SOUND] if player == 'aplay' else [player, NOTIFY_SOUND]
     try:
         subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception as e:
@@ -1197,7 +1196,26 @@ class ShackDashWidget:
         self.resize_to_content(delay=200)
 
     def on_toggle_notify_sound(self, _):
+        if not self.notify_sound and not _sound_player():
+            info = Gtk.MessageDialog(
+                transient_for=self.window,
+                modal=True,
+                message_type=Gtk.MessageType.WARNING,
+                buttons=Gtk.ButtonsType.OK,
+                text='No sound player found'
+            )
+            info.format_secondary_text(
+                'Spot notification sounds need one of these commands: '
+                'pw-play (PipeWire), paplay (PulseAudio) or aplay (ALSA).\n\n'
+                'Install your distribution\'s PipeWire, PulseAudio or ALSA '
+                'utilities package, then try again.'
+            )
+            info.run()
+            info.destroy()
+            return
         self.notify_sound = not self.notify_sound
+        if self.notify_sound:
+            _play_notify_sound()  # preview, so you know it works
         self.sound_item.set_label(
             ('✓ ' if self.notify_sound else '  ') + 'Spot Notification Sound')
         try:
