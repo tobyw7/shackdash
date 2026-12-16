@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 ShackDash Local Server
-Serves ~/.local/share/shackdash/ on localhost:7373 and proxies SOTA/POTA spot APIs.
+Serves ~/.local/share/shackdash/ on localhost:7373 and proxies SOTA/POTA spots from Spothole.
 """
 import http.server
 import socketserver
@@ -12,16 +12,75 @@ import json
 PORT = 7373
 DIRECTORY = os.path.expanduser("~/.local/share/shackdash")
 
-SOTA_URL = "https://api2.sota.org.uk/api/spots/10/all"
+# Spots come from Spothole (https://spothole.app, by M0TRT), which aggregates
+# SOTA, POTA and other programmes into one API (issue #24: SOTA's own api2
+# endpoint is deprecated). Spothole asks clients to identify themselves in the
+# User-Agent and to poll no more than every few minutes; the widget polls
+# every 5 minutes. If Spothole is unreachable we fall back to the POTA API
+# directly, so POTA spots keep working (SOTA spots are then missing).
+SPOTHOLE_URL = ("https://spothole.app/api/v3/spots"
+                "?source=SOTA,POTA&max_age=3600&dedupe=true&allow_qrt=false")
 POTA_URL = "https://api.pota.app/spot/activator"
+USER_AGENT = "ShackDash (+https://github.com/tobyw7/shackdash)"
 
 
 def _khz_to_mhz(value):
-    """POTA reports frequency in kHz; SOTA (and the widget) use MHz."""
+    """POTA reports frequency in kHz; the widget uses MHz."""
     try:
         return f"{float(value) / 1000:.3f}"
     except (TypeError, ValueError):
         return ''
+
+
+def _hz_to_mhz(value):
+    """Spothole reports frequency in Hz; the widget uses MHz."""
+    try:
+        return f"{float(value) / 1e6:.3f}"
+    except (TypeError, ValueError):
+        return ''
+
+
+def _fetch_json(url):
+    req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        return json.loads(r.read())
+
+
+def _spothole_spots():
+    """SOTA and POTA spots from Spothole, newest first, in the widget's format."""
+    data = _fetch_json(SPOTHOLE_URL)
+    spots = []
+    for s in sorted((data if isinstance(data, list) else []),
+                    key=lambda s: s.get('time') or 0, reverse=True):
+        kind = s.get('source')
+        if kind not in ('SOTA', 'POTA'):
+            continue
+        refs = [r for r in (s.get('activity_refs') or [])
+                if r.get('activity') == kind]
+        spots.append({
+            'type':      kind,
+            'callsign':  s.get('dx_call') or '',
+            'reference': refs[0].get('id', '') if refs else '',
+            'freq':      _hz_to_mhz(s.get('freq')),
+            'mode':      s.get('mode') or '',
+            'comment':   s.get('comment') or '',
+            'time':      s.get('time_iso') or '',
+        })
+    return spots
+
+
+def _pota_direct_spots():
+    """Fallback: POTA spots straight from the POTA API."""
+    pota = _fetch_json(POTA_URL)
+    return [{
+        'type':      'POTA',
+        'callsign':  s.get('activator', ''),
+        'reference': s.get('reference', ''),
+        'freq':      _khz_to_mhz(s.get('frequency', '')),
+        'mode':      s.get('mode', ''),
+        'comment':   s.get('comments', ''),
+        'time':      s.get('spotTime', ''),
+    } for s in (pota if isinstance(pota, list) else [])]
 
 MAX_SPOTS_PER_TYPE = 12
 
@@ -95,48 +154,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _serve_spots(self):
         prefixes = _zone_prefixes()
+        try:
+            fetched = _spothole_spots()
+        except Exception as e:
+            print(f"Spothole fetch error: {e}; falling back to POTA API")
+            try:
+                fetched = _pota_direct_spots()
+            except Exception as e:
+                print(f"POTA fetch error: {e}")
+                fetched = []
         spots = []
-        # Fetch SOTA spots
-        try:
-            req = urllib.request.Request(
-                SOTA_URL, headers={'User-Agent': 'ShackDash/1.0'})
-            with urllib.request.urlopen(req, timeout=8) as r:
-                sota = json.loads(r.read())
-            sota_spots = []
-            for s in sota:
-                sota_spots.append({
-                    'type':      'SOTA',
-                    'callsign':  s.get('activatorCallsign', ''),
-                    'reference': (s.get('associationCode', '') + '/' + s.get('summitCode', '')) if s.get('associationCode') else s.get('summitCode', ''),
-                    'freq':      str(s.get('frequency', '')),
-                    'mode':      s.get('mode', ''),
-                    'comment':   s.get('comments', ''),
-                    'time':      s.get('timeStamp', ''),
-                })
-            spots += _filter_and_trim(sota_spots, prefixes)
-        except Exception as e:
-            print(f"SOTA fetch error: {e}")
-
-        # Fetch POTA spots
-        try:
-            req = urllib.request.Request(
-                POTA_URL, headers={'User-Agent': 'ShackDash/1.0'})
-            with urllib.request.urlopen(req, timeout=8) as r:
-                pota = json.loads(r.read())
-            pota_spots = []
-            for s in (pota if isinstance(pota, list) else []):
-                pota_spots.append({
-                    'type':      'POTA',
-                    'callsign':  s.get('activator', ''),
-                    'reference': s.get('reference', ''),
-                    'freq':      _khz_to_mhz(s.get('frequency', '')),
-                    'mode':      s.get('mode', ''),
-                    'comment':   s.get('comments', ''),
-                    'time':      s.get('spotTime', ''),
-                })
-            spots += _filter_and_trim(pota_spots, prefixes)
-        except Exception as e:
-            print(f"POTA fetch error: {e}")
+        for kind in ('SOTA', 'POTA'):
+            spots += _filter_and_trim(
+                [s for s in fetched if s['type'] == kind], prefixes)
 
         body = json.dumps(spots).encode()
         self.send_response(200)
