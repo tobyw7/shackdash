@@ -582,7 +582,7 @@ class ShackDashWidget:
                     f'--icon={ICON}',
                     '--urgency=normal',
                     '--app-name=ShackDash',
-                    '--expire-time=10000',
+                    '--expire-time=30000',  # 30 s: 10 s was too brief to read
                 ])
             except Exception as e:
                 print(f"Notification failed: {e}")
