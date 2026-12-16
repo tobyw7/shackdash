@@ -799,45 +799,8 @@ function renderSpots(allSpots) {
   const el = document.getElementById('spots-list');
   if (!el) return;
   const cqZone = (shackData && shackData.cq_zone) ? shackData.cq_zone : null;
-  // CQ zone prefix map - filters spots to operator's region
-  const cqPrefixes = {
-    '1':  ['VE8','VY1','VY0'],
-    '2':  ['VE1','VE2','VE3','VE4','VE5','VE6','VE7','VY2'],
-    '3':  ['KL','AL','VE8','ZL8'],
-    '4':  ['VE','VB','VC'],
-    '5':  ['W','K','N','AA','AB','AC','AD','AE','AF','AG','AH','AI','AJ','AK','AL','AM','AN','AO'],
-    '6':  ['XE','XF'],
-    '7':  ['XE','YN','TI','HR','YS','TG'],
-    '8':  ['W1','W2','W3','W4','KP4','KP2','VP9','V2','J3'],
-    '9':  ['PY','PP','PQ','PR','PS','PT','PU','PV','PX','ZY','ZZ'],
-    '10': ['CE','XQ','XR','CB','CA'],
-    '11': ['LU','L2','L3','L4','L5','L6','L7','L8','L9','PY1'],
-    '14': ['G','M','2E','2I','2M','2W','EI','GD','GI','GJ','GM','GU','GW',
-           'PA','DL','F','ON','SP','OK','OZ','SM','LA','OH','ES','YL','LY',
-           'HA','S5','9A','YU','LZ','SV','TA','UA','OE','HB','I','IS','IT',
-           'EA','CT','EI','TF','LX','DF','DC','DH','DK','DL','DA','DB','DD'],
-    '16': ['UA','RA','RK','RM','R0','R1','R2','R3','R4','R5','R6','R7','R8','R9'],
-    '17': ['UA9','RA9','UA0','RA0'],
-    '18': ['UA9','RA9'],
-    '19': ['UA0','RA0'],
-    '20': ['UR','US','UT','UX','UY','UZ','EM','EN','EO','ER','EU','EW','EK'],
-    '21': ['4X','4Z','YI','OD','A4','A6','A7','A9','HZ'],
-    '24': ['BY','BT','BV','BA','BD','BI','BJ','BL'],
-    '25': ['JA','JD','JE','JF','JG','JH','JI','JJ','JK','JL','JM','JN','JO','JP','JQ','JR','JS','HL','DS','DT'],
-    '26': ['VU','AT','AU','AV','AW','4S','S2','XW','XZ','HS','E2','XU'],
-    '28': ['DU','4D','YB','YC','YD','YE','YF','YG','YH','V8','9M'],
-    '29': ['VK','ZL','FK','FO','KH0'],
-    '33': ['EA8','CN','D4','TU','9G','5N','TZ','XT','TL','TR','TJ','CR','D2','ZS'],
-    '35': ['ZS','ZR','ZT','ZU','A2','V5','ZE','9J','C9','7Q','VQ9'],
-    '38': ['5Z','5H','5X','ET','9I','C9'],
-  };
-  let spots = allSpots || [];
-  if (cqZone && cqPrefixes[cqZone]) {
-    const pfx = cqPrefixes[cqZone];
-    spots = spots.filter(s =>
-      pfx.some(p => (s.reference||'').startsWith(p+'/') || (s.callsign||'').toUpperCase().startsWith(p))
-    );
-  }
+  // Spots arrive already filtered to the operator's CQ zone by the server
+  const spots = allSpots || [];
   if (!spots.length) {
     const zoneLabel = cqZone ? 'CQ Zone ' + cqZone : 'your region';
     el.innerHTML = '<div class="spots-empty">No spots active in ' + zoneLabel + ' right now</div>';

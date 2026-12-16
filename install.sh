@@ -73,6 +73,7 @@ cp shackdash_setup.py "$SHACK_DIR/"
 cp shackdash_widget.html "$SHACK_DIR/"
 cp shackdash_icon.png "$SHACK_DIR/"
 cp shackdash_icon.svg "$SHACK_DIR/"
+cp shackdash_notify.wav "$SHACK_DIR/"
 cp uninstall.sh "$SHACK_DIR/"
 chmod +x "$SHACK_DIR/uninstall.sh"
 

@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 import json
 
 PORT        = 7373
@@ -24,7 +25,31 @@ ICON        = os.path.join(APP_DIR, 'shackdash_icon.png')
 UNINSTALL   = os.path.join(APP_DIR, 'uninstall.sh')
 WIDTH       = 360
 APP_VERSION = '0.1.5'
+
+# A spot not seen for this long notifies again if it reappears
+SPOT_MEMORY_SECS = 2 * 60 * 60
 ABOUT_LINK_URL = 'https://go.frantik.it/m8twy'  # placeholder - update with your YOURLS short link
+
+# Spot notification sound: a CW-style "dit dit" (700 Hz, 20 WPM) bundled with
+# ShackDash, so it doesn't depend on the desktop's sound theme or on the
+# notification server supporting sound (LXQt's doesn't). Played once per
+# spots check, with the first player found.
+NOTIFY_SOUND = os.path.join(APP_DIR, 'shackdash_notify.wav')
+SOUND_PLAYERS = ('pw-play', 'paplay', 'aplay')  # PipeWire, PulseAudio, ALSA
+
+def _sound_player():
+    return next((p for p in SOUND_PLAYERS if shutil.which(p)), None)
+
+def _play_notify_sound():
+    player = _sound_player()
+    if not player or not os.path.exists(NOTIFY_SOUND):
+        print(f"Notification sound unavailable (player: {player}, file: {NOTIFY_SOUND})")
+        return
+    cmd = [player, '-q', NOTIFY_SOUND] if player == 'aplay' else [player, NOTIFY_SOUND]
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:
+        print(f"Notification sound failed: {e}")
 
 def _migrate_legacy_dir():
     """One-time move of the old ~/shack layout for users who pulled new code without reinstalling."""
@@ -326,14 +351,17 @@ class ShackDashWidget:
         self.always_on_top   = True  # on by default
         self._page_ready     = True  # Always ready - js() guards internally
         self._spots_done      = False
+        self._seen_spots     = None  # {(callsign, ref): last_seen}; None = baseline not yet set
         self.scale           = get_scale()
         # Load saved theme
         try:
             with open(SHACK_JSON) as f:
                 d = json.load(f)
             self.theme = d.get('widget_theme', 'dark')
+            self.notify_sound = bool(d.get('notify_sound', False))
         except Exception:
             self.theme = 'dark'
+            self.notify_sound = False
         print(f"Widget scale: {self.scale}")
 
         # Set app icon before window creation so taskbar picks it up
@@ -507,11 +535,59 @@ class ShackDashWidget:
             try:
                 with _ur.urlopen('http://127.0.0.1:7373/spots', timeout=8) as r:
                     spots = _js.loads(r.read())
+                now = time.monotonic()
+                spot_keys = {(s.get('callsign', ''), s.get('reference', '')) for s in spots}
+                if self._seen_spots is None:
+                    new_keys = set()  # first fetch = baseline, no notification
+                    self._seen_spots = {}
+                else:
+                    self._seen_spots = {k: t for k, t in self._seen_spots.items()
+                                        if now - t < SPOT_MEMORY_SECS}
+                    new_keys = spot_keys - self._seen_spots.keys()
+                for k in spot_keys:
+                    self._seen_spots[k] = now
+                if new_keys:
+                    self._notify_new_spots([s for s in spots
+                        if (s.get('callsign', ''), s.get('reference', '')) in new_keys])
                 GLib.idle_add(lambda: self.js(f"renderSpots({_js.dumps(spots)});") or False)
             except Exception as e:
                 print(f"Spots fetch error: {e}")
         threading.Thread(target=_run, daemon=True).start()
         return False
+
+    def _notify_new_spots(self, new_spots):
+        # Spots arrive already filtered to the operator's CQ zone by the server
+        if not new_spots:
+            return
+        for spot_type in ('SOTA', 'POTA'):
+            typed = [s for s in new_spots if s.get('type') == spot_type]
+            if not typed:
+                continue
+            if len(typed) == 1:
+                s = typed[0]
+                body = f"{s['callsign']} on {s['reference']}"
+                if s.get('freq'):
+                    body += f" · {s['freq']} MHz"
+                if s.get('mode'):
+                    body += f" {s['mode']}"
+            else:
+                body = ', '.join(f"{s['callsign']} on {s['reference']}" for s in typed[:5])
+                if len(typed) > 5:
+                    body += f' +{len(typed) - 5} more'
+            try:
+                subprocess.Popen([
+                    'notify-send',
+                    f"New {spot_type} Spot{'s' if len(typed) > 1 else ''}",
+                    body,
+                    f'--icon={ICON}',
+                    '--urgency=normal',
+                    '--app-name=ShackDash',
+                    '--expire-time=30000',  # 30 s: 10 s was too brief to read
+                ])
+            except Exception as e:
+                print(f"Notification failed: {e}")
+        if self.notify_sound:
+            _play_notify_sound()
 
     def _start_spots_polling(self):
         # Keep trying until _page_ready is True
@@ -650,6 +726,11 @@ class ShackDashWidget:
         self.theme_item = Gtk.MenuItem(label='Switch to Light Mode')
         self.theme_item.connect('activate', self.on_toggle_theme)
         menu.append(self.theme_item)
+
+        self.sound_item = Gtk.MenuItem(
+            label=('✓ ' if self.notify_sound else '  ') + 'Spot Notification Sound')
+        self.sound_item.connect('activate', self.on_toggle_notify_sound)
+        menu.append(self.sound_item)
 
         menu.append(Gtk.SeparatorMenuItem())
 
@@ -1113,6 +1194,38 @@ class ShackDashWidget:
         except Exception:
             pass
         self.resize_to_content(delay=200)
+
+    def on_toggle_notify_sound(self, _):
+        if not self.notify_sound and not _sound_player():
+            info = Gtk.MessageDialog(
+                transient_for=self.window,
+                modal=True,
+                message_type=Gtk.MessageType.WARNING,
+                buttons=Gtk.ButtonsType.OK,
+                text='No sound player found'
+            )
+            info.format_secondary_text(
+                'Spot notification sounds need one of these commands: '
+                'pw-play (PipeWire), paplay (PulseAudio) or aplay (ALSA).\n\n'
+                'Install your distribution\'s PipeWire, PulseAudio or ALSA '
+                'utilities package, then try again.'
+            )
+            info.run()
+            info.destroy()
+            return
+        self.notify_sound = not self.notify_sound
+        if self.notify_sound:
+            _play_notify_sound()  # preview, so you know it works
+        self.sound_item.set_label(
+            ('✓ ' if self.notify_sound else '  ') + 'Spot Notification Sound')
+        try:
+            with open(SHACK_JSON) as f:
+                data = json.load(f)
+            data['notify_sound'] = self.notify_sound
+            with open(SHACK_JSON, 'w') as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+        except Exception:
+            pass
 
     def on_toggle_always_on_top(self, _):
         import os

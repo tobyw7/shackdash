@@ -74,6 +74,7 @@ else
     rm -f "$SHACK_DIR/shackdash_widget.html"
     rm -f "$SHACK_DIR/shackdash_icon.png"
     rm -f "$SHACK_DIR/shackdash_icon.svg"
+    rm -f "$SHACK_DIR/shackdash_notify.wav"
     rm -f "$SHACK_DIR/uninstall.sh"
     echo "✓ ShackDash program files removed (shack.json and solar.json kept)"
 fi
