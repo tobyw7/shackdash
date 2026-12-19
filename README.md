@@ -23,6 +23,7 @@ Displays real-time solar propagation data, HF/VHF band conditions, station info,
 - **HF band conditions** — day/night propagation for 80m through 10m
 - **VHF conditions** — E-Skip, aurora, MUF from N0NBH/hamqsl.com
 - **SOTA/POTA spots** — live activator spots filtered by your CQ zone, with links to sotl.as and pota.app
+- **Spot notifications** — desktop notification when a new SOTA/POTA activator in your CQ zone is spotted, with an optional CW-style "dit dit" sound
 - **Light/dark themes** — switchable from the tray menu
 - **Collapsible sections** — show only what you need
 - **Setup Wizard** — enter postcode (UK) or lat/lon coordinates; Maidenhead, WAB, OS Grid, CQ/ITU zone all calculated automatically
@@ -35,13 +36,15 @@ Displays real-time solar propagation data, HF/VHF band conditions, station info,
 - Python 3.10+
 - GTK3 + WebKit2
 - GNOME or compatible desktop with AppIndicator support
+- A notification daemon (`notify-send`, from `libnotify-bin`) for spot notifications
+- Optional: `pw-play`, `paplay` or `aplay` for the notification sound
 
 ---
 
 ## Installation
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/shackdash.git
+git clone https://github.com/tobyw7/shackdash.git
 cd shackdash
 ./install.sh
 ```
@@ -71,11 +74,11 @@ If you prefer not to use the install script:
 ```bash
 # Dependencies
 sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 \
-    gir1.2-webkit2-4.1 gir1.2-appindicator3-0.1
+    gir1.2-webkit2-4.1 gir1.2-appindicator3-0.1 libnotify-bin
 
 # Copy files
 mkdir -p ~/.local/share/shackdash
-cp *.py *.html *.png *.svg ~/.local/share/shackdash/
+cp *.py *.html *.png *.svg *.wav ~/.local/share/shackdash/
 cp shack.example.json ~/.local/share/shackdash/shack.json
 
 # Install server service
@@ -125,9 +128,10 @@ See `shack.example.json` for the full config format.
 ```
 shackdash.py          — GTK3/WebKit2 wrapper, tray icon, menus
 shackdash_widget.html — Widget UI (HTML/CSS/JS)
-shackdash_server.py   — Local HTTP server (port 7373), SOTA/POTA proxy
+shackdash_server.py   — Local HTTP server (port 7373), SOTA/POTA spots via Spothole
 shackdash_fetch.py    — Solar data fetcher (N0NBH/hamqsl.com)
 shackdash_setup.py    — Location/grid calculation module
+shackdash_notify.wav  — Spot notification sound
 shack.json            — Station configuration
 solar.json            — Cached solar data (written by fetcher)
 ```
@@ -135,7 +139,7 @@ solar.json            — Cached solar data (written by fetcher)
 The local server runs on `http://127.0.0.1:7373` and serves:
 - `solar.json` — propagation data
 - `shack.json` — station config
-- `/spots` — proxied SOTA/POTA spot data
+- `/spots` — SOTA/POTA spots, already filtered to your CQ zone
 
 ---
 
@@ -147,11 +151,17 @@ Solar and propagation data is sourced from [N0NBH/hamqsl.com](https://www.hamqsl
 
 ## SOTA/POTA Spots
 
-Live activator spots are fetched from:
-- [SOTA API](https://api2.sota.org.uk) — `api2.sota.org.uk/api/spots/10/all`
-- [POTA API](https://api.pota.app) — `api.pota.app/spot/activator`
+Live activator spots come from [Spothole](https://spothole.app) (by M0TRT), which brings SOTA and POTA spots together in one API. The local server polls it every 5 minutes. If Spothole can't be reached, it falls back to the [POTA API](https://api.pota.app) directly, so POTA spots keep working, but SOTA spots are missing until Spothole is back.
+
+ShackDash does not connect to the SOTA API directly.
 
 Spots are filtered to your CQ zone automatically. Callsigns link to QRZ; references link to sotl.as or pota.app.
+
+### Notifications
+
+When a new activator in your CQ zone is spotted, ShackDash shows a desktop notification. It stays on screen for 30 seconds. Spots already seen in the last 2 hours don't notify again, and the spots present when the widget starts don't trigger a notification.
+
+- **Tray menu → Spot Notification Sound** plays a short CW-style "dit dit" with each notification. It is off by default and the setting is saved as `notify_sound` in `shack.json`. The sound is played with `pw-play`, `paplay` or `aplay` (whichever is installed), so it works on desktops whose notification daemon ignores sound hints, such as LXQt.
 
 ---
 
@@ -160,7 +170,8 @@ Spots are filtered to your CQ zone automatically. Callsigns link to QRZ; referen
 GNU General Public License v3.0 — see [LICENSE](LICENSE)
 
 Solar data © N0NBH / hamqsl.com  
-SOTA spots © SOTA Mapping Project  
+Spot data via [Spothole](https://spothole.app) by M0TRT  
+SOTA spots © Summits on the Air  
 POTA spots © Parks on the Air
 
 ---

@@ -43,13 +43,15 @@ sudo apt-get install -y \
     gir1.2-gtk-3.0 \
     gir1.2-webkit2-4.1 \
     gir1.2-appindicator3-0.1 \
+    libnotify-bin \
     libayatana-appindicator3-1 2>/dev/null || \
 sudo apt-get install -y \
     python3 \
     python3-gi \
     gir1.2-gtk-3.0 \
     gir1.2-webkit2-4.0 \
-    gir1.2-appindicator3-0.1
+    gir1.2-appindicator3-0.1 \
+    libnotify-bin
 echo "✓ Dependencies installed"
 
 # Migrate data from the old ~/shack location, if present
