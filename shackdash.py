@@ -24,7 +24,7 @@ SHACK_DIR   = APP_DIR
 ICON        = os.path.join(APP_DIR, 'shackdash_icon.png')
 UNINSTALL   = os.path.join(APP_DIR, 'uninstall.sh')
 WIDTH       = 360
-APP_VERSION = '0.2.1'
+APP_VERSION = '0.2.2'
 
 # After a failed solar fetch, retry after these delays (seconds). Once they're
 # used up, the cron job and the widget's stale-data check take over.
