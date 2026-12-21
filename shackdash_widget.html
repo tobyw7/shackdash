@@ -247,6 +247,9 @@
   .band-row   { background: var(--bg-card); border: 1px solid var(--border-card); border-radius: 5px; padding: 3px 7px; display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box; }
   .band-name  { font-size: 10px; color: var(--text-label); }
   .band-pill  { font-size: 8px; padding: 1px 4px; border-radius: 3px; font-weight: 600; }
+  .band-row .band-pill { width: 30px; box-sizing: border-box; text-align: center; }
+  .band-head  { display: flex; justify-content: flex-end; gap: 3px; padding: 0 8px; font-size: 7.5px; color: var(--text-dim); }
+  .band-head span { width: 30px; text-align: center; white-space: nowrap; }
   .cond-good    { background: var(--pill-good-bg);   color: var(--pill-good-fg);   border: 1px solid var(--pill-good-bd); }
   .cond-fair    { background: var(--pill-fair-bg);   color: var(--pill-fair-fg);   border: 1px solid var(--pill-fair-bd); }
   .cond-poor    { background: var(--pill-poor-bg);   color: var(--pill-poor-fg);   border: 1px solid var(--pill-poor-bd); }
@@ -674,18 +677,19 @@ function kColor(k) {
 
 function renderSolar(d) {
   const bandOrder  = ['80m-40m','30m-20m','17m-15m','12m-10m'];
-  const bandLabels = {'80m-40m':'80/40m','30m-20m':'30/20m','17m-15m':'17/15m','12m-10m':'12/10m'};
+  const bandLabels = {'80m-40m':'80–40m','30m-20m':'30–20m','17m-15m':'17–15m','12m-10m':'12–10m'};
   const bandsHTML = bandOrder.map(b => {
     const day   = d.bands[b] ? d.bands[b]['day']   || '—' : '—';
     const night = d.bands[b] ? d.bands[b]['night'] || '—' : '—';
     return `<div class="band-row">
       <span class="band-name">${bandLabels[b]}</span>
       <span style="display:flex;gap:3px;">
-        <span class="band-pill ${condClass(day)}"   data-tip="Day">${condLabel(day)}</span>
-        <span class="band-pill ${condClass(night)}" data-tip="Night">${condLabel(night)}</span>
+        <span class="band-pill ${condClass(day)}"   data-tip="${bandLabels[b]} by day">${condLabel(day)}</span>
+        <span class="band-pill ${condClass(night)}" data-tip="${bandLabels[b]} by night">${condLabel(night)}</span>
       </span>
     </div>`;
   }).join('');
+  const bandsHead = '<div class="band-head"><span>☀\uFE0E Day</span><span>☾\uFE0E Night</span></div>';
 
   const vhfMap = {};
   (d.vhf || []).forEach(v => { vhfMap[v.name + '|' + v.loc] = v.val; });
@@ -693,7 +697,8 @@ function renderSolar(d) {
     { label: '6m E-Skip',  key: 'E-Skip|europe_6m' },
     { label: '4m E-Skip',  key: 'E-Skip|europe_4m' },
     { label: '2m E-Skip',  key: 'E-Skip|europe' },
-    { label: 'VHF Aurora', key: 'vhf-aurora|null' },
+    { label: 'E-Skip N. Am.', key: 'E-Skip|north_america' },
+    { label: 'VHF Aurora', key: 'vhf-aurora|northern_hemi' },
     { label: 'EME Deg.',   key: 'EME|null' },
     { label: 'Meteor Sc.', key: 'Meteor Scatter|null' },
   ];
@@ -723,8 +728,8 @@ function renderSolar(d) {
       <span class="extra-item">Geomag: <b>${d.geomagfield}</b></span>
       <span class="extra-item">Noise: <b>${d.signalnoise}</b></span>
     </div>
-    <div class="sec-title-plain">HF Bands <span style="color:var(--text-dim);font-size:8px;text-transform:none;letter-spacing:0;">Day / Night</span></div>
-    <div class="bands-grid">${bandsHTML}</div>
+    <div class="sec-title-plain">HF Bands</div>
+    <div class="bands-grid">${bandsHead}${bandsHead}${bandsHTML}</div>
     <div class="sec-title-plain">VHF Conditions</div>
     <div class="vhf-grid">${vhfHTML}${extraVhf}</div>
   `;

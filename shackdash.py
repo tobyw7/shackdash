@@ -24,7 +24,11 @@ SHACK_DIR   = APP_DIR
 ICON        = os.path.join(APP_DIR, 'shackdash_icon.png')
 UNINSTALL   = os.path.join(APP_DIR, 'uninstall.sh')
 WIDTH       = 360
-APP_VERSION = '0.2.1'
+APP_VERSION = '0.2.2'
+
+# After a failed solar fetch, retry after these delays (seconds). Once they're
+# used up, the cron job and the widget's stale-data check take over.
+SOLAR_RETRY_DELAYS = (60, 120, 300)
 
 # A spot not seen for this long notifies again if it reappears
 SPOT_MEMORY_SECS = 2 * 60 * 60
@@ -118,13 +122,13 @@ def run_fetcher(callback=None):
                 last = lines[-1] if lines else ''
                 error = (last[len('ERROR: '):] if last.startswith('ERROR: ')
                          else 'fetcher stopped unexpectedly')
-                print(f"Fetch failed: {r.stderr.strip()}")
+                print(f"Fetch failed: {r.stderr.strip()}", flush=True)
         except subprocess.TimeoutExpired:
             error = 'hamqsl.com timed out'
-            print(f"Fetch failed: {error}")
+            print(f"Fetch failed: {error}", flush=True)
         except Exception as e:
             error = 'could not run the fetcher'
-            print(f"Fetch failed: {e}")
+            print(f"Fetch failed: {e}", flush=True)
         if callback:
             GLib.idle_add(lambda: callback(error) or False)
     threading.Thread(target=_run, daemon=True).start()
@@ -444,6 +448,9 @@ class ShackDashWidget:
         self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
         self.indicator.set_title('ShackDash')
         self.indicator.set_menu(self.build_menu())
+
+        self._solar_retries = 0
+        self._solar_retry_timer = None
 
         def on_startup_fetch_done(error):
             # Small delay to ensure page JS is ready before calling loadData
@@ -1290,11 +1297,27 @@ class ShackDashWidget:
         run_fetcher(callback=self._solar_fetch_done)
 
     def _solar_fetch_done(self, error):
+        # Any result replaces a pending retry, so only one is ever queued
+        if self._solar_retry_timer:
+            GLib.source_remove(self._solar_retry_timer)
+            self._solar_retry_timer = None
         if error:
+            if self._solar_retries < len(SOLAR_RETRY_DELAYS):
+                delay = SOLAR_RETRY_DELAYS[self._solar_retries]
+                self._solar_retries += 1
+                self._solar_retry_timer = GLib.timeout_add_seconds(
+                    delay, self._retry_solar_fetch)
+                print(f"Retrying solar fetch in {delay}s", flush=True)
             msg = json.dumps(f'Solar update failed: {error}')
             self.js(f"loadData(); showStatus({msg}, 'err');")
         else:
+            self._solar_retries = 0
             self.js("loadData(); showStatus('Solar data refreshed', 'ok');")
+
+    def _retry_solar_fetch(self):
+        self._solar_retry_timer = None
+        run_fetcher(callback=self._solar_fetch_done)
+        return False
 
     def on_button_press(self, widget, event):
         if event.button == 1:
