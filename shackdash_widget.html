@@ -779,7 +779,7 @@ setInterval(loadData, 15 * 60 * 1000);
 // Check for stale solar data every 5 mins (catches post-sleep scenarios)
 setInterval(() => {
   const dot = document.getElementById('status-dot');
-  const liveText = document.getElementById('status-live');
+  const liveText = document.getElementById('status-text');
   if (!liveText) return;
   const match = liveText.textContent.match(/(\d{2}) (\w{3}) (\d{4}) (\d{2})(\d{2})Z/);
   if (!match) return;
