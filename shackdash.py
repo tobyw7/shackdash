@@ -24,7 +24,7 @@ SHACK_DIR   = APP_DIR
 ICON        = os.path.join(APP_DIR, 'shackdash_icon.png')
 UNINSTALL   = os.path.join(APP_DIR, 'uninstall.sh')
 WIDTH       = 360
-APP_VERSION = '0.2.0'
+APP_VERSION = '0.2.1'
 
 # A spot not seen for this long notifies again if it reappears
 SPOT_MEMORY_SECS = 2 * 60 * 60
