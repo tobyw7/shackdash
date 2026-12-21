@@ -24,7 +24,7 @@ SHACK_DIR   = APP_DIR
 ICON        = os.path.join(APP_DIR, 'shackdash_icon.png')
 UNINSTALL   = os.path.join(APP_DIR, 'uninstall.sh')
 WIDTH       = 360
-APP_VERSION = '0.2.0'
+APP_VERSION = '0.2.1'
 
 # A spot not seen for this long notifies again if it reappears
 SPOT_MEMORY_SECS = 2 * 60 * 60
@@ -106,13 +106,27 @@ def get_scale():
     return scale
 
 def run_fetcher(callback=None):
+    """Fetch solar data in the background, then call callback(error) on the
+    main loop. error is None on success, otherwise a short reason to show."""
     def _run():
+        error = None
         try:
-            subprocess.run(['python3', FETCHER], timeout=20)
+            r = subprocess.run(['python3', FETCHER], timeout=20,
+                               stderr=subprocess.PIPE, text=True)
+            if r.returncode != 0:
+                lines = r.stderr.strip().splitlines()
+                last = lines[-1] if lines else ''
+                error = (last[len('ERROR: '):] if last.startswith('ERROR: ')
+                         else 'fetcher stopped unexpectedly')
+                print(f"Fetch failed: {r.stderr.strip()}")
+        except subprocess.TimeoutExpired:
+            error = 'hamqsl.com timed out'
+            print(f"Fetch failed: {error}")
         except Exception as e:
+            error = 'could not run the fetcher'
             print(f"Fetch failed: {e}")
         if callback:
-            GLib.idle_add(callback)
+            GLib.idle_add(lambda: callback(error) or False)
     threading.Thread(target=_run, daemon=True).start()
 
 def load_shack():
@@ -431,11 +445,9 @@ class ShackDashWidget:
         self.indicator.set_title('ShackDash')
         self.indicator.set_menu(self.build_menu())
 
-        def on_startup_fetch_done():
+        def on_startup_fetch_done(error):
             # Small delay to ensure page JS is ready before calling loadData
-            GLib.timeout_add(800, lambda: self.js(
-                "loadData(); showStatus('Solar data updated', 'ok');"
-            ) or False)
+            GLib.timeout_add(800, lambda: self._solar_fetch_done(error) or False)
         run_fetcher(callback=on_startup_fetch_done)
     def on_load_changed(self, webview, event):
         if event == WebKit2.LoadEvent.FINISHED:
@@ -1274,10 +1286,15 @@ class ShackDashWidget:
 
     def on_refresh(self, _):
         self.js("showStatus('Refreshing solar data…', 'pending');")
-        def done():
-            self.js("loadData(); showStatus('Solar data refreshed!', 'ok');")
-            # ResizeObserver handles any resize needed
-        run_fetcher(callback=done)
+        # ResizeObserver handles any resize needed
+        run_fetcher(callback=self._solar_fetch_done)
+
+    def _solar_fetch_done(self, error):
+        if error:
+            msg = json.dumps(f'Solar update failed: {error}')
+            self.js(f"loadData(); showStatus({msg}, 'err');")
+        else:
+            self.js("loadData(); showStatus('Solar data refreshed', 'ok');")
 
     def on_button_press(self, widget, event):
         if event.button == 1:
@@ -1350,11 +1367,7 @@ class ShackDashWidget:
             return
         if title.startswith('solar-refresh:'):
             print("Stale solar data detected — refreshing")
-            threading.Thread(target=lambda: run_fetcher(
-                callback=lambda: GLib.idle_add(
-                    lambda: self.js("loadData(); showStatus('Solar data refreshed!', 'ok');") or False
-                )
-            ), daemon=True).start()
+            run_fetcher(callback=self._solar_fetch_done)
             return
         if title.startswith('resize:'):
             # Only resize for section toggles, not scale changes

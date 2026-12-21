@@ -4,6 +4,7 @@ M8TWY Solar Data Fetcher
 Fetches N0NBH solar XML and writes it as JSON to ~/.local/share/shackdash/solar.json
 Run on a cron job every 3 hours.
 """
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 import json
@@ -67,9 +68,26 @@ def fetch():
     print(f"OK — written to {OUTPUT}")
     print(f"VHF phenomena found: {[v['name']+'|'+v['loc'] for v in vhf]}")
 
+def describe_error(e):
+    """Short reason for a failed fetch, shown in the widget."""
+    if isinstance(e, urllib.error.HTTPError):
+        return f"hamqsl.com returned HTTP {e.code}"
+    reason = getattr(e, "reason", e)
+    if isinstance(reason, TimeoutError):
+        return "hamqsl.com timed out"
+    if isinstance(e, (urllib.error.URLError, ConnectionError)):
+        return "can't reach hamqsl.com"
+    if isinstance(e, (ET.ParseError, AttributeError)):
+        return "unexpected data from hamqsl.com"
+    if isinstance(e, OSError):
+        return "couldn't save solar.json"
+    return str(e) or type(e).__name__
+
 if __name__ == "__main__":
     try:
         fetch()
     except Exception as e:
-        print(f"ERROR: {e}", file=sys.stderr)
+        # The widget shows the last line, so keep the detail above it
+        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+        print(f"ERROR: {describe_error(e)}", file=sys.stderr)
         sys.exit(1)
