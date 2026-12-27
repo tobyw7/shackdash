@@ -219,6 +219,11 @@ def save_shack(data):
             }
             data[key] = defaults.get(key, '')
 
+    # Widget settings aren't part of the wizard, so carry them over as they are
+    for key in ('widget_theme', 'widget_scale', 'notify_sound', 'always_on_top'):
+        if key in existing:
+            data.setdefault(key, existing[key])
+
     with open(SHACK_JSON, 'w') as f:
         json.dump(data, f, indent=2)
     return data
