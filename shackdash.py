@@ -7,13 +7,14 @@ import gi
 gi.require_version('Gtk', '3.0')
 gi.require_version('WebKit2', '4.1')
 gi.require_version('AyatanaAppIndicator3', '0.1')
-from gi.repository import Gtk, WebKit2, GLib, Gdk, AyatanaAppIndicator3 as AppIndicator3
+from gi.repository import Gtk, WebKit2, GLib, Gio, Gdk, AyatanaAppIndicator3 as AppIndicator3
 import os
 import shutil
 import subprocess
 import threading
 import time
 import json
+from collections import deque
 
 PORT        = 7373
 APP_DIR     = os.path.expanduser('~/.local/share/shackdash')
@@ -370,6 +371,9 @@ class ShackDashWidget:
         self._page_ready     = True  # Always ready - js() guards internally
         self._spots_done      = False
         self._seen_spots     = None  # {(callsign, ref): last_seen}; None = baseline not yet set
+        self._notification_ids = deque(maxlen=50)  # ours, to recognise clicks on them
+        self._session_bus    = None
+        self._connect_notifications()
         self.scale           = get_scale()
         # Load saved theme
         try:
@@ -377,6 +381,7 @@ class ShackDashWidget:
                 d = json.load(f)
             self.theme = d.get('widget_theme', 'dark')
             self.notify_sound = bool(d.get('notify_sound', False))
+            self.always_on_top = bool(d.get('always_on_top', True))
         except Exception:
             self.theme = 'dark'
             self.notify_sound = False
@@ -391,7 +396,7 @@ class ShackDashWidget:
         self.window = Gtk.Window(title='ShackDash')
         self.window.set_resizable(True)
         self.window.set_decorated(False)
-        self.window.set_keep_above(True)
+        self.window.set_keep_above(self.always_on_top)
         self.window.move(5, 25)
         self.window.connect('delete-event', self.on_delete_event)
         self.window.connect('configure-event', self.on_window_configure)
@@ -574,6 +579,44 @@ class ShackDashWidget:
         threading.Thread(target=_run, daemon=True).start()
         return False
 
+    def _connect_notifications(self):
+        # Talk to the notification server directly rather than via notify-send,
+        # whose older versions can't report clicks
+        try:
+            self._session_bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            self._session_bus.signal_subscribe(
+                None, 'org.freedesktop.Notifications', 'ActionInvoked',
+                '/org/freedesktop/Notifications', None,
+                Gio.DBusSignalFlags.NONE, self._on_notification_action)
+        except Exception as e:
+            print(f"Notifications unavailable: {e}")
+
+    def _send_notification(self, title, body):
+        if not self._session_bus:
+            return
+        try:
+            result = self._session_bus.call_sync(
+                'org.freedesktop.Notifications', '/org/freedesktop/Notifications',
+                'org.freedesktop.Notifications', 'Notify',
+                GLib.Variant('(susssasa{sv}i)', (
+                    'ShackDash', 0, ICON, title, body,
+                    # 'default' = clicking the notification. An empty label
+                    # stops LXQt drawing a button for it as well
+                    ['default', ''],
+                    {'urgency': GLib.Variant('y', 1)},
+                    30000,  # 30 s: 10 s was too brief to read
+                )),
+                GLib.VariantType('(u)'), Gio.DBusCallFlags.NONE, 5000, None)
+            self._notification_ids.append(result.unpack()[0])
+        except Exception as e:
+            print(f"Notification failed: {e}")
+
+    def _on_notification_action(self, _bus, _sender, _path, _iface, _signal, params):
+        # Every app's notification clicks arrive here, so only act on our own
+        notification_id, action = params.unpack()
+        if action == 'default' and notification_id in self._notification_ids:
+            self.show_window()
+
     def _notify_new_spots(self, new_spots):
         # Spots arrive already filtered to the operator's CQ zone by the server
         if not new_spots:
@@ -593,18 +636,8 @@ class ShackDashWidget:
                 body = ', '.join(f"{s['callsign']} on {s['reference']}" for s in typed[:5])
                 if len(typed) > 5:
                     body += f' +{len(typed) - 5} more'
-            try:
-                subprocess.Popen([
-                    'notify-send',
-                    f"New {spot_type} Spot{'s' if len(typed) > 1 else ''}",
-                    body,
-                    f'--icon={ICON}',
-                    '--urgency=normal',
-                    '--app-name=ShackDash',
-                    '--expire-time=30000',  # 30 s: 10 s was too brief to read
-                ])
-            except Exception as e:
-                print(f"Notification failed: {e}")
+            self._send_notification(
+                f"New {spot_type} Spot{'s' if len(typed) > 1 else ''}", body)
         if self.notify_sound:
             _play_notify_sound()
 
@@ -738,7 +771,8 @@ class ShackDashWidget:
         uninstall_item.connect('activate', self.on_uninstall)
         menu.append(uninstall_item)
 
-        self.aot_item = Gtk.MenuItem(label='✓ Always on Top')
+        self.aot_item = Gtk.MenuItem(
+            label=('✓ ' if self.always_on_top else '  ') + 'Always on Top')
         self.aot_item.connect('activate', self.on_toggle_always_on_top)
         menu.append(self.aot_item)
 
@@ -1251,6 +1285,14 @@ class ShackDashWidget:
         self.always_on_top = not self.always_on_top
         self.window.set_keep_above(self.always_on_top)
         self.aot_item.set_label('✓ Always on Top' if self.always_on_top else '  Always on Top')
+        try:
+            with open(SHACK_JSON) as f:
+                data = json.load(f)
+            data['always_on_top'] = self.always_on_top
+            with open(SHACK_JSON, 'w') as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+        except Exception as e:
+            print(f"Could not save Always on Top: {e}")
         # Warn on Wayland where this has no effect
         if os.environ.get('XDG_SESSION_TYPE', '').lower() == 'wayland':
             if not getattr(self, '_aot_warned', False):
@@ -1278,7 +1320,20 @@ class ShackDashWidget:
 
     def show_window(self):
         self.window.show_all()
-        self.window.present()
+        # Hiding and re-showing the window can turn keep-above back on
+        self.window.set_keep_above(self.always_on_top)
+        # A fresh timestamp stops the window manager's focus-stealing
+        # prevention from ignoring this when the click was in another app
+        timestamp = Gdk.CURRENT_TIME
+        try:
+            gi.require_version('GdkX11', '3.0')
+            from gi.repository import GdkX11
+            gdk_window = self.window.get_window()
+            if isinstance(gdk_window, GdkX11.X11Window):
+                timestamp = GdkX11.x11_get_server_time(gdk_window)
+        except (ImportError, ValueError):
+            pass  # no X11 support in this GTK build
+        self.window.present_with_time(timestamp)
         self.window_visible = True
         self.toggle_item.set_label('Hide Widget')
 

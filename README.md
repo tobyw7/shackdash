@@ -36,7 +36,7 @@ Displays real-time solar propagation data, HF/VHF band conditions, station info,
 - Python 3.10+
 - GTK3 + WebKit2
 - GNOME or compatible desktop with AppIndicator support
-- A notification daemon (`notify-send`, from `libnotify-bin`) for spot notifications
+- A desktop notification daemon for spot notifications
 - Optional: `pw-play`, `paplay` or `aplay` for the notification sound
 
 ---
@@ -74,7 +74,7 @@ If you prefer not to use the install script:
 ```bash
 # Dependencies
 sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 \
-    gir1.2-webkit2-4.1 gir1.2-appindicator3-0.1 libnotify-bin
+    gir1.2-webkit2-4.1 gir1.2-appindicator3-0.1
 
 # Copy files
 mkdir -p ~/.local/share/shackdash
@@ -114,6 +114,8 @@ The uninstall script will:
 ShackDash stores your station config in `~/.local/share/shackdash/shack.json`. You can edit this via:
 - **Tray menu → Setup Wizard** (first run / full reconfiguration)
 - **Tray menu → Edit Shack Info** (quick edits)
+
+**Tray menu → Always on Top** is on by default, and the setting is saved as `always_on_top` in `shack.json`.
 
 See `shack.example.json` for the full config format.
 
@@ -160,6 +162,8 @@ Spots are filtered to your CQ zone automatically. Callsigns link to QRZ; referen
 ### Notifications
 
 When a new activator in your CQ zone is spotted, ShackDash shows a desktop notification. It stays on screen for 30 seconds. Spots already seen in the last 2 hours don't notify again, and the spots present when the widget starts don't trigger a notification.
+
+Click a notification to bring the widget to the front, even if it was hidden to the tray.
 
 - **Tray menu → Spot Notification Sound** plays a short CW-style "dit dit" with each notification. It is off by default and the setting is saved as `notify_sound` in `shack.json`. The sound is played with `pw-play`, `paplay` or `aplay` (whichever is installed), so it works on desktops whose notification daemon ignores sound hints, such as LXQt.
 
